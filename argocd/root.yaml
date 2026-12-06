@@ -1,0 +1,24 @@
+# Application RACINE ("app of apps") : la SEULE chose appliquee a la main,
+# a l'initialisation d'Argo CD :   kubectl apply -f argocd/root.yaml
+# Ensuite, toutes les applications (site, supervision, audit, annexe A)
+# sont declarees dans argocd/apps/ et arrivent par commit.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  annotations:
+    dsi.kactus/dossier: KCT-2026-1911
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Weeeldelis/kactus-iac.git
+    targetRevision: main
+    path: argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true

@@ -1,0 +1,10 @@
+# Controleur Sealed Secrets (approfondissement "chiffrement des secrets").
+# Il dechiffre dans le cluster des SealedSecret chiffres avec sa cle publique :
+# seul le cluster peut les lire, on peut donc les versionner dans Git.
+# Version figee v0.41.2.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+commonAnnotations:
+  dsi.kactus/dossier: KCT-2026-1911
+resources:
+  - https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.41.2/controller.yaml

@@ -1,25 +1,116 @@
 name: build-image
+
+# Construit l'image web, la scanne avec Trivy, publie le rapport,
+# puis pousse l'image sur Docker Hub (sur main uniquement).
+#
+# Lecon de l'incident Trivy (mars 2026, CVE-2026-33634) : un tag Git
+# (v0.35.0, @v4...) est MODIFIABLE, comme "latest". Les attaquants ont
+# redirige 76 tags sur 77 de trivy-action vers un voleur de secrets.
+# Donc : chaque action est epinglee par SHA de commit (40 caracteres),
+# le tag n'est qu'un commentaire, et le scan tourne AVANT la connexion
+# a Docker Hub (aucun secret n'est utilise par les etapes de scan).
+
 on:
   push:
     branches: [main]
-    paths: ['app/**']        # ne se declenche que si l'application change
-  workflow_dispatch:          # bouton pour le lancer a la main
+    paths: ['app/**', '.github/workflows/build.yml']
+  pull_request:
+    paths: ['app/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read        # moindre privilege : lecture du depot uniquement
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04            # version figee (pas ubuntu-latest)
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: Lire la version
-        run: echo "VERSION=$(cat app/VERSION)" >> $GITHUB_ENV
-      - name: Connexion a Docker Hub
-        uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Construire et publier l'image
-        uses: docker/build-push-action@v6
+          persist-credentials: false
+
+      - name: Lire la version
+        run: echo "VERSION=$(cat app/VERSION)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Construire l'image (sans la publier)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: app
           build-args: VERSION=${{ env.VERSION }}
-          push: true
+          load: true
+          push: false
           tags: kakctus/kactus-web:${{ env.VERSION }}
+
+      # Rapport COMPLET : aucune severite filtree, failles sans correctif
+      # comprises. Un rapport a "0 vulnerabilite" ne s'obtient qu'en filtrant
+      # (voir DECISIONS.md, D8, et epreuve 6).
+      - name: Trivy - image web (rapport complet, lisible)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: kakctus/kactus-web:${{ env.VERSION }}
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          format: table
+          output: trivy-image-${{ env.VERSION }}.txt
+          exit-code: '0'
+
+      - name: Trivy - image web (rapport complet, JSON)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          skip-setup-trivy: true
+          scan-type: image
+          image-ref: kakctus/kactus-web:${{ env.VERSION }}
+          format: json
+          output: trivy-image-${{ env.VERSION }}.json
+          exit-code: '0'
+
+      - name: Trivy - manifestes Kubernetes (mauvaises configurations)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          skip-setup-trivy: true
+          scan-type: config
+          scan-ref: .
+          format: table
+          output: trivy-config.txt
+          exit-code: '0'
+
+      - name: Resume dans la page du pipeline
+        if: always()
+        run: |
+          {
+            echo "## Trivy - kakctus/kactus-web:${VERSION}"
+            echo '```'
+            head -n 40 "trivy-image-${VERSION}.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publier les rapports Trivy
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapports-trivy-${{ env.VERSION }}
+          path: trivy-*
+          retention-days: 90
+
+      # Les secrets n'apparaissent qu'a partir d'ici, et seulement sur main.
+      - name: Connexion a Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publier l'image
+        if: github.event_name != 'pull_request'
+        run: docker push "kakctus/kactus-web:${VERSION}"

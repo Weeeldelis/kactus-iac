@@ -1,4 +1,18 @@
-# Seuls les Pods WordPress peuvent joindre MySQL, et uniquement sur 3306
+# Regles reseau du namespace kactus-tb (decision D4).
+# ATTENTION : sans CNI qui les applique (Calico...), ces regles sont acceptees
+# par l'API mais n'ont AUCUN effet (epreuve 4, decision D6).
+
+# 1. Tout est interdit par defaut, en entree comme en sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tout-interdit-par-defaut
+  namespace: kactus-tb
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 2. Seuls les Pods WordPress peuvent joindre MySQL, et uniquement sur 3306
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,12 +21,66 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: mysql          # la regle protege les Pods MySQL
-  policyTypes: [Ingress]  # elle filtre le trafic ENTRANT
+      app: mysql
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              app: wordpress   # seule source autorisee
+              app: wordpress
       ports:
-        - port: 3306
+        - protocol: TCP
+          port: 3306
+---
+# 3. Le site est joignable de partout sur le port 80 (visiteurs, NodePort)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wordpress-entree-http
+  namespace: kactus-tb
+spec:
+  podSelector:
+    matchLabels:
+      app: wordpress
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 80
+---
+# 4. Sortie du site : la base et le DNS, rien d'autre.
+# Epreuve 4 : un attaquant dans le Pod du site avait acces a Internet
+# (telecharger un outil, exfiltrer des donnees). Approfondissement
+# "restriction du trafic sortant". Consequence assumee : WordPress ne peut
+# plus se mettre a jour seul ni installer d'extension depuis l'admin ;
+# les mises a jour passent par une nouvelle image (c'est le but du GitOps).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wordpress-sortie-base-et-dns
+  namespace: kactus-tb
+spec:
+  podSelector:
+    matchLabels:
+      app: wordpress
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mysql
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

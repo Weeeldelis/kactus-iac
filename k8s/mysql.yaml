@@ -1,4 +1,4 @@
-# Service : adresse fixe "mysql" pour joindre la base
+# Service : adresse fixe "mysql" pour joindre la base (interne au cluster)
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,8 +9,10 @@ spec:
     app: mysql
   ports:
     - port: 3306
+      targetPort: 3306
 ---
-# StatefulSet : 1 seule base, avec son propre disque (decision D3)
+# StatefulSet : 1 seule base, avec son propre disque (decision D3).
+# "2 replicas" = 2 bases independantes (demontre), pas de la haute dispo.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -28,6 +30,14 @@ spec:
       labels:
         app: mysql
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999               # utilisateur mysql de l'image officielle
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: mysql
           image: mysql:8.4
@@ -40,15 +50,42 @@ spec:
             - name: MYSQL_USER
               valueFrom:
                 configMapKeyRef: {name: kactus-config, key: DB_USER}
-            - name: MYSQL_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: kactus-db, key: db-password}
-            - name: MYSQL_ROOT_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: kactus-db, key: root-password}
+            # Mots de passe lus dans des fichiers, pas dans l'environnement
+            - name: MYSQL_PASSWORD_FILE
+              value: /run/secrets/kactus-db/db-password
+            - name: MYSQL_ROOT_PASSWORD_FILE
+              value: /run/secrets/kactus-db/root-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 60
+            periodSeconds: 20
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
+            - name: db-secret
+              mountPath: /run/secrets/kactus-db
+              readOnly: true
+      volumes:
+        - name: db-secret
+          secret:
+            secretName: kactus-db
   volumeClaimTemplates:
     - metadata:
         name: data

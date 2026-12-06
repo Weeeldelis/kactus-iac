@@ -1,0 +1,27 @@
+# Supervision : Prometheus + Grafana (kube-prometheus, assemble avec Kustomize).
+# Source epinglee par COMMIT (pas par tag, modifiable) : v0.19.0,
+# compatible Kubernetes 1.35 a 1.37 (Minikube du TP : 1.37).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+commonAnnotations:
+  dsi.kactus/dossier: KCT-2026-1911
+resources:
+  - https://github.com/prometheus-operator/kube-prometheus?ref=799f3d73b5adf5758c3119c9201d9f417accb6d0
+# Cluster d'un seul noeud et memoire limitee : 1 exemplaire de chaque
+# composant au lieu de 2 ou 3 (la redondance n'apporte rien sur 1 noeud).
+patches:
+  - target: {kind: Prometheus, name: k8s}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: {kind: Alertmanager, name: main}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: {kind: Deployment, name: prometheus-adapter}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1

@@ -1,0 +1,11 @@
+# Applications Argo CD gerees par l'application racine (motif "app of apps").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+commonAnnotations:
+  dsi.kactus/dossier: KCT-2026-1911
+resources:
+  - kactus.yaml
+  - sealed-secrets.yaml
+  - monitoring.yaml
+  - kube-bench.yaml
+  - analytics.yaml

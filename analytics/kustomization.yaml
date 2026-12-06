@@ -1,0 +1,12 @@
+# Annexe A : moteur de statistiques de l'editeur.
+# Le manifeste kactus-analytics.yaml est commite TEL QUEL (exigence DSI).
+# Le namespace dedie et l'annotation DSI sont ajoutes ici, au rendu,
+# sans toucher au fichier de l'editeur.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kactus-analytics
+commonAnnotations:
+  dsi.kactus/dossier: KCT-2026-1911
+resources:
+  - namespace.yaml
+  - kactus-analytics.yaml

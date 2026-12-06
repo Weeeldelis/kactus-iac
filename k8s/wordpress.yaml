@@ -10,19 +10,25 @@ spec:
     app: wordpress
   ports:
     - port: 80
+      targetPort: 80
       nodePort: 30080
 ---
-# Disque partage par les 2 copies (fichiers WordPress, images envoyees)
+# Disque des fichiers envoyes (images des articles) UNIQUEMENT (decision D7).
+# Avant : PVC sur tout /var/www/html -> le code PHP etait copie une seule fois
+# dans le disque, une nouvelle image ne changeait plus le code (faux succes
+# de l'epreuve 2, la version venant d'une variable d'environnement).
+# RWO : suffisant sur 1 noeud (les 2 Pods sont sur la meme machine).
+# En multi-noeud il faudrait du RWX (NFS...) ou un stockage objet.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: wordpress-data
+  name: wordpress-uploads
   namespace: kactus-tb
 spec:
-  accessModes: [ReadWriteMany]
+  accessModes: [ReadWriteOnce]
   resources:
     requests:
-      storage: 5Gi
+      storage: 2Gi
 ---
 # Deployment : 2 copies du site, image versionnee
 apiVersion: apps/v1
@@ -32,7 +38,12 @@ metadata:
   namespace: kactus-tb
 spec:
   replicas: 2
-  revisionHistoryLimit: 7
+  revisionHistoryLimit: 7          # parametrage DSI
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0            # jamais moins de 2 Pods prets pendant une MAJ
+      maxSurge: 1
   selector:
     matchLabels:
       app: wordpress
@@ -41,9 +52,24 @@ spec:
       labels:
         app: wordpress
     spec:
+      # Epreuve 4 : le jeton du compte de service etait lisible dans le Pod.
+      # Le site n'appelle pas l'API Kubernetes : on ne monte pas le jeton.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true         # epreuve 4 : le conteneur tournait en root
+        runAsUser: 33              # www-data dans l'image officielle
+        runAsGroup: 33
+        fsGroup: 33                # le disque uploads appartient a www-data
+        seccompProfile:
+          type: RuntimeDefault
+        sysctls:
+          # Permet a Apache non-root d'ecouter sur le port 80
+          # (sysctl "sur" autorise par defaut depuis Kubernetes 1.22).
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
       containers:
         - name: wordpress
-          image: docker.io/kakctus/kactus-web:tb1
+          image: docker.io/kakctus/kactus-web:tb3
           ports:
             - containerPort: 80
           env:
@@ -56,13 +82,45 @@ spec:
             - name: WORDPRESS_DB_USER
               valueFrom:
                 configMapKeyRef: {name: kactus-config, key: DB_USER}
-            - name: WORDPRESS_DB_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: kactus-db, key: db-password}
+            # Epreuve 4 : le mot de passe etait en clair dans l'environnement
+            # (visible avec "env"). Il est maintenant lu dans un fichier monte.
+            - name: WORDPRESS_DB_PASSWORD_FILE
+              value: /run/secrets/kactus-db/db-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:                # requests = reservation, limits = plafond
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:           # pas de trafic tant que le site ne repond pas
+            httpGet:
+              path: /wp-login.php
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:            # redemarrage si Apache ne repond plus
+            tcpSocket:
+              port: 80
+            initialDelaySeconds: 30
+            periodSeconds: 20
           volumeMounts:
-            - name: html
-              mountPath: /var/www/html
+            - name: uploads
+              mountPath: /var/www/html/wp-content/uploads
+            - name: db-secret
+              mountPath: /run/secrets/kactus-db
+              readOnly: true
       volumes:
-        - name: html
+        - name: uploads
           persistentVolumeClaim:
-            claimName: wordpress-data
+            claimName: wordpress-uploads
+        - name: db-secret
+          secret:
+            secretName: kactus-db
+            items:
+              - key: db-password
+                path: db-password

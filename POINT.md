@@ -6,6 +6,21 @@
 
 ---
 
+## 0. Mise à jour du 07/12/2026 (refonte de conformité)
+
+Vérification ligne à ligne contre le PDF du cahier des charges. Corrigé dans le dépôt :
+- **PVC du site** limité à `wp-content/uploads` (avant : tout `/var/www/html`, ce qui rendait l'épreuve 2 trompeuse). Image `tb3`. Ancien PVC `wordpress-data` supprimé par Argo (prune) : les fichiers envoyés de l'ancien disque sont perdus, les articles (en base) restent.
+- **Correctifs épreuve 4** : non-root, jeton SA non monté, mot de passe en fichier, tout interdit par défaut + sortie limitée.
+- **requests/limits et sondes** sur WordPress et MySQL.
+- **CI** : actions épinglées par SHA, Trivy v0.77.0 (rapport complet en artefact), permissions minimales, scan avant connexion Docker Hub.
+- **App of apps** : `argocd/root.yaml` remplace `argocd/application.yaml` ; supervision, kube-bench, Sealed Secrets et annexe A arrivent par Git.
+- **Annexe A** commitée telle quelle dans `analytics/` (namespace `kactus-analytics`).
+- **`DECISIONS.md` complet (D1 à D12)**, `CORRECTIFS.md` créé, `securite/README.md` (trame du rapport).
+
+À faire sur le cluster : reconstruction (README), puis rejouer les épreuves 2 et 4, jouer 5, 6, 7, relever kube-bench et Grafana, remplir le carnet à la main.
+
+---
+
 ## 1. Contexte
 
 - **Cours** : M2-UE3.22 « Administration réseau via une approche DevOps : IaC » (prof : Jimmy Nicolas), 2026-2027.
